@@ -1,0 +1,179 @@
+name: Build SDL 3.4.22
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86
+            runner: ubuntu-22.04
+            machine: Intel 80386
+          - arch: x64
+            runner: ubuntu-22.04
+            machine: Advanced Micro Devices X86-64
+          - arch: arm64
+            runner: ubuntu-22.04-arm
+            machine: AArch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Install x86 build dependencies
+        if: matrix.arch == 'x86'
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-multilib pkg-config cmake ninja-build \
+            libasound2-dev:i386 libpulse-dev:i386 libaudio-dev:i386 \
+            libfribidi-dev:i386 libjack-dev:i386 libsndio-dev:i386 \
+            libusb-1.0-0-dev:i386 libx11-dev:i386 libxext-dev:i386 \
+            libxrandr-dev:i386 libxcursor-dev:i386 libxfixes-dev:i386 \
+            libxi-dev:i386 libxss-dev:i386 libxtst-dev:i386 \
+            libwayland-dev:i386 libxkbcommon-dev:i386 libdrm-dev:i386 \
+            libgbm-dev:i386 libgl1-mesa-dev:i386 libgles2-mesa-dev:i386 \
+            libegl1-mesa-dev:i386 libdbus-1-dev:i386 libibus-1.0-dev:i386 \
+            libudev-dev:i386 libthai-dev:i386 libpipewire-0.3-dev:i386 \
+            libdecor-0-dev:i386
+          echo 'CFLAGS=-m32' >> "$GITHUB_ENV"
+          echo 'LDFLAGS=-m32' >> "$GITHUB_ENV"
+          echo 'PKG_CONFIG_LIBDIR=/usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig' >> "$GITHUB_ENV"
+
+      - name: Build SDL
+        id: sdl
+        uses: libsdl-org/setup-sdl@main
+        with:
+          version: 3.4.22
+          build-type: Release
+          install-linux-dependencies: ${{ matrix.arch != 'x86' }}
+          cmake-arguments: -DSDL_SHARED=ON -DSDL_STATIC=OFF
+          discriminator: sdl-3.4.22-linux-${{ matrix.arch }}
+
+      - name: Verify and package Linux library
+        env:
+          SDL_PREFIX: ${{ steps.sdl.outputs.prefix }}
+          EXPECTED_MACHINE: ${{ matrix.machine }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          library=$(find "$SDL_PREFIX" -name libSDL3.so.0 -print -quit)
+          test -n "$library"
+          readelf -h "$library" | grep -F "$EXPECTED_MACHINE"
+          output="$PWD/output/SDL/3.4.22/Linux/$ARCH"
+          mkdir -p "$output"
+          cp -L "$library" "$output/libSDL3.so.0"
+          strip --strip-unneeded "$output/libSDL3.so.0"
+          cp "$output/libSDL3.so.0" "$output/libSDL3.so"
+          ls -lh "$output/libSDL3.so.0"
+          curl --fail --location --silent --show-error \
+            https://raw.githubusercontent.com/libsdl-org/SDL/release-3.4.22/LICENSE.txt \
+            -o "$output/LICENSE.txt"
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: SDL-3.4.22-Linux-${{ matrix.arch }}
+          path: output/
+          if-no-files-found: error
+
+  macos:
+    name: macOS universal
+    runs-on: macos-15
+    steps:
+      - name: Build SDL
+        id: sdl
+        uses: libsdl-org/setup-sdl@main
+        with:
+          version: 3.4.22
+          build-type: Release
+          cmake-arguments: '-DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_FRAMEWORK=OFF -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"'
+          discriminator: sdl-3.4.22-macos-universal
+
+      - name: Verify and package macOS library
+        env:
+          SDL_PREFIX: ${{ steps.sdl.outputs.prefix }}
+        run: |
+          library=$(find "$SDL_PREFIX" -name libSDL3.dylib -print -quit)
+          test -n "$library"
+          lipo -verify_arch arm64 x86_64 "$library"
+          lipo -info "$library"
+          output="$PWD/output/SDL/3.4.22/MacOS/Universal"
+          mkdir -p "$output"
+          cp -L "$library" "$output/libSDL3.dylib"
+          strip -x "$output/libSDL3.dylib"
+          codesign --force --sign - "$output/libSDL3.dylib"
+          lipo -verify_arch arm64 x86_64 "$output/libSDL3.dylib"
+          cp "$output/libSDL3.dylib" "$output/libSDL3.0.dylib"
+          ls -lh "$output/libSDL3.dylib"
+          curl --fail --location --silent --show-error \
+            https://raw.githubusercontent.com/libsdl-org/SDL/release-3.4.22/LICENSE.txt \
+            -o "$output/LICENSE.txt"
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: SDL-3.4.22-MacOS-Universal
+          path: output/
+          if-no-files-found: error
+
+  windows:
+    name: Windows ${{ matrix.arch }}
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86
+            compiler: amd64_x86
+            machine: 14C
+          - arch: x64
+            compiler: amd64
+            machine: 8664
+          - arch: arm64
+            compiler: amd64_arm64
+            machine: AA64
+    steps:
+      - name: Configure MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.compiler }}
+
+      - name: Build SDL
+        id: sdl
+        uses: libsdl-org/setup-sdl@main
+        with:
+          version: 3.4.22
+          build-type: Release
+          cmake-generator: Ninja
+          cmake-arguments: -DSDL_SHARED=ON -DSDL_STATIC=OFF
+          discriminator: sdl-3.4.22-windows-${{ matrix.arch }}
+
+      - name: Verify and package Windows library
+        shell: pwsh
+        env:
+          SDL_PREFIX: ${{ steps.sdl.outputs.prefix }}
+          EXPECTED_MACHINE: ${{ matrix.machine }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          $library = Join-Path $env:SDL_PREFIX 'bin\SDL3.dll'
+          if (-not (Test-Path -LiteralPath $library)) { throw "SDL3.dll not found: $library" }
+          $headers = & dumpbin /headers $library
+          if ($LASTEXITCODE -ne 0) { throw 'dumpbin failed' }
+          if (-not ($headers -match "^\s*$($env:EXPECTED_MACHINE) machine")) { throw "Unexpected DLL architecture: $($env:ARCH)" }
+          $output = Join-Path $env:GITHUB_WORKSPACE "output\SDL\3.4.22\Windows\$($env:ARCH)"
+          New-Item -ItemType Directory -Force -Path $output | Out-Null
+          Copy-Item -LiteralPath $library -Destination $output
+          Get-Item -LiteralPath (Join-Path $output 'SDL3.dll') | Select-Object Name, Length
+          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/libsdl-org/SDL/release-3.4.22/LICENSE.txt' -OutFile (Join-Path $output 'LICENSE.txt')
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: SDL-3.4.22-Windows-${{ matrix.arch }}
+          path: output/
+          if-no-files-found: error
