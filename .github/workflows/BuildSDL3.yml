@@ -2,6 +2,8 @@ name: Build SDL 3.4.22
 
 on:
   workflow_dispatch:
+  push:
+    branches: [SDL3]
 
 permissions:
   contents: read
